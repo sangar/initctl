@@ -15,6 +15,8 @@ ictl cat NAME                # unit file or property list
 
 `--system` works on system services instead of the user's: launchd's `system` domain instead of `gui/<uid>`, systemd's system manager instead of `--user`. Changing them needs `sudo`.
 
+![ictl showing launchd system services filtered to com.apple., with the details of com.apple.adid](docs/screenshot.png)
+
 In the terminal UI: `j`/`k` or the arrows move, `g`/`G` jump to the first and last, `/` filters, `tab` switches between user and system services, `s` starts, `x` stops, `r` restarts, `e` enables, `d` disables, `l` opens the log in a pager, `c` the definition, `?` lists every key, `q` quits. Stop, restart and disable ask first. The list refreshes every two seconds.
 
 ### What the actions do
