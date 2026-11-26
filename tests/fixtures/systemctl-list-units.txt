@@ -1,0 +1,12 @@
+apt-daily-upgrade.service                    loaded    inactive dead    Daily apt upgrade and clean activities
+apt-daily.service                            loaded    inactive dead    Daily apt download activities
+auditd.service                               masked    inactive dead    auditd.service
+connman.service                              not-found inactive dead    connman.service
+console-getty.service                        loaded    active   running Console Getty
+console-screen.service                       not-found inactive dead    console-screen.service
+console-setup.service                        loaded    active   exited  Set console font and keymap
+cron.service                                 loaded    active   running Regular background program processing daemon
+dbus.service                                 loaded    active   running D-Bus System Message Bus
+display-manager.service                      not-found inactive dead    display-manager.service
+dmesg.service                                loaded    inactive dead    Save initial kernel messages after boot
+dpkg-db-backup.service                       loaded    inactive dead    Daily dpkg database backup service

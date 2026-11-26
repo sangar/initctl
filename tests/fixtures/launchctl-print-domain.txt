@@ -1,0 +1,21 @@
+gui/501 = {
+	type = user
+	handle = 501
+	active count = 3
+	on-demand count = 0
+
+	services = {
+		     814      - 	dev.example.sync
+		       0      0 	dev.example.updater
+		       0     78 	Example Mail Bridge
+		       0     -9 	com.apple.cloudphotod
+		       0   (pe) 	com.apple.progressd
+		     400      - 	com.apple.runningboardd
+	}
+
+	unmanaged processes = {
+		com.apple.xpc.launchd.unmanaged.loginwindow.181 = {
+			active count = 1
+		}
+	}
+}

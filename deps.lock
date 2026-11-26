@@ -1,0 +1,3 @@
+# name version url hash
+# libmc: GitHub's archive of a commit; the hash is `./nob hash deps/libmc`.
+libmc 613c684 https://github.com/sangar/libmc/archive/613c684e1f22ff1038afecaa42d8d5e819a52ae2.tar.gz sha256:f1b9be48d3340ebfd6511f6e27029fbb24c4b228a7fb48cacac7e3615dbbc657

@@ -1,0 +1,12 @@
+apt-daily-upgrade.service                    static          -
+apt-daily.service                            static          -
+apt-news.service                             static          -
+auditd.service                               masked-runtime  enabled
+autovt@.service                              alias           -
+colord.service                               masked-runtime  enabled
+console-getty.service                        enabled-runtime disabled
+console-setup.service                        enabled         enabled
+container-getty@.service                     static          -
+cron.service                                 enabled         enabled
+cryptdisks-early.service                     masked          enabled
+cryptdisks.service                           masked          enabled

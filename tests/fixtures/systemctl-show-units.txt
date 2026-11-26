@@ -1,0 +1,33 @@
+MainPID=239
+ExecMainStatus=0
+Id=cron.service
+Description=Regular background program processing daemon
+LoadState=loaded
+ActiveState=active
+FragmentPath=/usr/lib/systemd/system/cron.service
+UnitFileState=enabled
+
+MainPID=0
+ExecMainStatus=0
+Id=ssh.service
+Description=ssh.service
+LoadState=not-found
+ActiveState=inactive
+FragmentPath=
+UnitFileState=
+
+Id=apt-daily.timer
+Description=Daily apt download activities
+LoadState=loaded
+ActiveState=active
+FragmentPath=/usr/lib/systemd/system/apt-daily.timer
+UnitFileState=enabled
+
+MainPID=0
+ExecMainStatus=0
+Id=auditd.service
+Description=auditd.service
+LoadState=masked
+ActiveState=inactive
+FragmentPath=/run/systemd/system/auditd.service
+UnitFileState=masked-runtime
