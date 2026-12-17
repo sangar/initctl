@@ -109,7 +109,7 @@ void systemd_parse_show(Arena *arena, String text, UnitList *units)
                      strlist_of(arena, 5, (const char *const[]){ verb, "--all", "--plain", "--no-legend", "--no-pager" }));
     strlist_push(arena, &argv, S(UNIT_TYPES));
     String text;
-    if (run_command(arena, argv, &text, err) != ERR_OK) {
+    if (run_command(arena, manager, argv, &text, err) != ERR_OK) {
         return ERR_PLATFORM;
     }
     systemd_parse_names(arena, text, names);
@@ -132,7 +132,7 @@ Error systemd_list(Arena *arena, const Manager *manager, UnitList *units, Err *e
     strlist_push(arena, &argv, S("--"));
     strlist_push_all(arena, &argv, names);
     String text;
-    if (run_command(arena, argv, &text, err) != ERR_OK) {
+    if (run_command(arena, manager, argv, &text, err) != ERR_OK) {
         return ERR_PLATFORM;
     }
     systemd_parse_show(arena, text, units);
@@ -146,7 +146,7 @@ Error systemd_show(Arena *arena, const Manager *manager, String name, FieldList 
     strlist_push(arena, &argv, S("--"));
     strlist_push(arena, &argv, name);
     String text;
-    if (run_command(arena, argv, &text, err) != ERR_OK) {
+    if (run_command(arena, manager, argv, &text, err) != ERR_OK) {
         return ERR_PLATFORM;
     }
     FieldList all = { 0 };
@@ -171,5 +171,5 @@ Error systemd_act(Arena *scratch, const Manager *manager, String name, Action ac
     strlist_push(scratch, &argv, S("--"));
     strlist_push(scratch, &argv, name);
     String output;
-    return run_command(scratch, argv, &output, err);
+    return run_command(scratch, manager, argv, &output, err);
 }

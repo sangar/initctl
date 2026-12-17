@@ -50,8 +50,8 @@ What changed on the way:
   and `plutil -convert json` replaces a property list parser.
 - The backends are picked at run time, so they live in `src/`, not
   `src/platform/`.
-- Actions run on the UI thread instead of a worker: both managers answer in
-  milliseconds.
+- The TUI moved to libtui in December 2026. Listing, details and actions run in
+  background jobs, since `launchctl kickstart -k` waits for the old process.
 - launchd logs come only from `StandardOutPath` and `StandardErrorPath`;
   `log show` takes seconds, so it is left out.
 
@@ -68,8 +68,8 @@ Now.
       user wants it.
 - [ ] **Install it and use it for a week.** `./nob install`; note what is
       slow, confusing or missing.
-- [ ] **Confirm before stopping or disabling a system service in the TUI.**
-      One key under `sudo` can stop sshd today.
+- [x] **Confirm before stopping, restarting or disabling in the TUI.** Enter
+      answers no.
 
 ## Feature ideas
 
@@ -83,7 +83,7 @@ Now.
 
 - Create a user service from a command line (libmc `service_enable` already
   writes one).
-- `log show` for launchd jobs without a log file, run off the UI thread.
+- `log show` for launchd jobs without a log file, run as a background job.
 - Remote machines over ssh.
 
 **Not now**
@@ -97,8 +97,6 @@ Now.
 
 ## Open questions
 
-- **Should the TUI ask before stopping or disabling?** Leaning yes for system
-  services only. Decided after a week of use.
 - **Does `enabled` mean enough for launchd jobs?** It means "has a property
   list and is not disabled", which says nothing about `RunAtLoad`. Decided
   after a week of use.

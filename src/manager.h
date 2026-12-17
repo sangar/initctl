@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mc/concurrency/cancel.h"
 #include "mc/core/error.h"
 #include "unit.h"
 
@@ -10,7 +11,8 @@ typedef enum ManagerKind { MANAGER_LAUNCHD, MANAGER_SYSTEMD } ManagerKind;
 typedef struct Manager {
     ManagerKind kind;
     Domain domain;
-    int uid; // launchd's gui/<uid> domain
+    int uid;        // launchd's gui/<uid> domain
+    Cancel *cancel; // stops a running command, which then fails with ERR_CANCELLED; may be nullptr
 } Manager;
 
 // manager_detect picks launchd when launchctl is on PATH, else systemd when
@@ -43,6 +45,7 @@ typedef enum TerminalView { VIEW_FOLLOW_LOGS, VIEW_PAGE_LOGS, VIEW_PAGE_DEFINITI
 
 // run_command runs argv and stores its output. It fails with the command and
 // what it wrote to stderr when the command exits non-zero.
-[[nodiscard]] Error run_command(Arena *arena, StringList argv, String *output, Err *err);
+[[nodiscard]] Error run_command(Arena *arena, const Manager *manager, StringList argv, String *output,
+                                Err *err);
 // last_lines is the last count lines of text.
 String last_lines(String text, size_t count);

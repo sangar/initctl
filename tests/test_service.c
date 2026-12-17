@@ -4,10 +4,8 @@
 
 #include "manager.h"
 #include "mc/platform/platform.h"
-#include "mc/text/utf8.h"
 #include "systemd.h"
 #include "test.h"
-#include "tui.h"
 
 static const char LOG_LINE[] = "ictl test line æøå";
 static const int64_t WAIT_MS = 10000;
@@ -51,7 +49,7 @@ static void daemon_reload(Test *test, const Manager *manager)
     strlist_push(test->arena, &argv, S("daemon-reload"));
     String output;
     Err err = { 0 };
-    test_check(test, run_command(test->arena, argv, &output, &err) == ERR_OK, "systemctl daemon-reload");
+    test_check(test, run_command(test->arena, manager, argv, &output, &err) == ERR_OK, "systemctl daemon-reload");
 }
 
 static Unit service_find(Test *test, const TestService *service)
@@ -85,7 +83,7 @@ static void remove_service(Test *test, const TestService *service)
         String output;
         StringList argv = strlist_of(test->arena, 2, (const char *const[]){ "launchctl", "enable" });
         strlist_push(test->arena, &argv, str_format(test->arena, "gui/%d/dev.ictl.test", service->manager.uid));
-        Error enabled = run_command(test->arena, argv, &output, nullptr);
+        Error enabled = run_command(test->arena, &service->manager, argv, &output, nullptr);
         unused(enabled);
     }
     Error removed_definition = file_remove(service->definition_path, nullptr);
@@ -199,39 +197,93 @@ static void test_lifecycle(Test *test)
     remove_service(test, &service);
 }
 
-// screen_holds reports whether any row of screen holds text.
-static bool screen_holds(Arena *arena, Screen *screen, String text)
+// Shown is the terminal UI drawn on a screen instead of a terminal.
+typedef struct Shown {
+    Arena *arena;
+    View *view;
+    Screen *screen;
+} Shown;
+
+static void draw(Shown *shown, int width, int height)
 {
-    for (int y = 0; y < screen_height(screen); y++) {
-        StringBuilder row = str_builder_create(arena, 256);
-        for (int x = 0; x < screen_width(screen); x++) {
+    if (width != screen_width(shown->screen) || height != screen_height(shown->screen)) {
+        screen_resize(shown->screen, width, height);
+    }
+    view_draw(shown->screen, shown->view);
+}
+
+static Shown show_view(Arena *arena, Manager manager, ColorDepth depth)
+{
+    Shown shown = { arena, view_create(arena, manager, depth), screen_create(depth) };
+    tui_set_time(shown.view->ui, clock_monotonic_ns() / NS_PER_MILLISECOND);
+    draw(&shown, 140, 30);
+    return shown;
+}
+
+static void close_view(Shown *shown)
+{
+    Err err = { 0 };
+    view_finish(shown->view, &err);
+    view_destroy(shown->view);
+    screen_destroy(shown->screen);
+}
+
+// picture is the characters on the screen, each row ended by a newline
+// without the spaces before it.
+static String picture(Shown *shown)
+{
+    StringBuilder out = str_builder_create(shown->arena, 4096);
+    for (int y = 0; y < screen_height(shown->screen); y++) {
+        StringBuilder row = str_builder_create(shown->arena, 256);
+        for (int x = 0; x < screen_width(shown->screen); x++) {
             char bytes[UTF8_MAX_BYTES];
-            uint32_t glyph = screen_cell(screen, x, y)->glyph;
-            if (glyph != 0) {
-                str_builder_append(&row, (String){ bytes, utf8_encode(glyph, bytes) });
-            }
+            str_builder_append(&row, screen_cell_text(shown->screen, screen_cell(shown->screen, x, y), bytes));
         }
-        if (str_contains(str_builder_finish(&row), text)) {
-            return true;
+        String line = str_builder_finish(&row);
+        while (line.len > 0 && line.data[line.len - 1] == ' ') {
+            line.len--;
         }
+        str_builder_append(&out, line);
+        str_builder_append_char(&out, '\n');
     }
-    return false;
+    return str_builder_finish(&out);
 }
 
-static void press_key(Tui *tui, Event event)
+static bool shows(Shown *shown, const char *text)
 {
-    StringList page_command = { 0 };
-    bool running = tui_handle(tui, event, &page_command);
-    unused(running);
+    return str_contains(picture(shown), S(text));
 }
 
-static void type_text(Tui *tui, String text)
+// shows_soon runs the view's jobs until the screen holds text or WAIT_MS passed.
+static bool shows_soon(Shown *shown, const char *text)
 {
-    size_t at = 0;
-    uint32_t codepoint = 0;
-    while (at < text.len && utf8_decode(text, &at, &codepoint)) {
-        press_key(tui, (Event){ .key = KEY_CHAR, .codepoint = codepoint });
+    int64_t deadline = clock_monotonic_ns() + WAIT_MS * NS_PER_MILLISECOND;
+    while (!shows(shown, text) && clock_monotonic_ns() < deadline) {
+        clock_sleep_ms(POLL_MS);
+        tui_set_time(shown->view->ui, clock_monotonic_ns() / NS_PER_MILLISECOND);
+        view_advance(shown->view);
+        view_draw(shown->screen, shown->view);
     }
+    return shows(shown, text);
+}
+
+// press gives the view what a terminal sends for keys, and draws.
+static void press(Shown *shown, const char *keys)
+{
+    String bytes = S(keys);
+    while (bytes.len > 0) {
+        Event event;
+        size_t used;
+        input_decode(bytes, true, &event, &used);
+        bytes = str_slice(bytes, used, bytes.len);
+        view_handle(shown->view, &event);
+    }
+    view_draw(shown->screen, shown->view);
+}
+
+static bool in_pane(const Shown *shown, Pane pane)
+{
+    return focused_pane(shown->view) == pane;
 }
 
 static void test_tui(Test *test)
@@ -240,54 +292,226 @@ static void test_tui(Test *test)
     if (!install_service(test, &service)) {
         return;
     }
-    Tui *tui = tui_create(service.manager);
-    Screen *screen = screen_create(COLOR_DEPTH_NONE);
-    screen_resize(screen, 140, 30);
+    const char *name = str_cstr(test->arena, service.name);
+    Shown shown = show_view(test->arena, service.manager, COLOR_DEPTH_16);
+    test_check(test, shows(&shown, "Loading user services…"), "it says what it is loading");
+    test_check(test, shows_soon(&shown, "1/"), "the services load");
 
-    type_text(tui, S("/"));
-    type_text(tui, service.name);
-    press_key(tui, (Event){ .key = KEY_ENTER });
-    tui_draw(tui, screen);
-    test_check(test, screen_holds(test->arena, screen, service.name), "the filter finds the test service");
-    test_check(test, screen_holds(test->arena, screen, S("1/")), "and only it");
+    press(&shown, "/");
+    press(&shown, name);
+    press(&shown, "\r");
+    test_check(test, shows_soon(&shown, str_cstr(test->arena, str_format(test->arena, "┤ %s ├", name))),
+               "the filter finds the test service and shows its details");
+    test_check(test, shows(&shown, "” 1/1"), "and only it");
 
-    type_text(tui, S("s"));
-    wait_for(test, &service, is_running, 0);
-    test_check(test, log_has_line(test, &service), "s starts it");
-    tui_refresh(tui);
-    tui_load_details(tui);
-    tui_draw(tui, screen);
-    test_check(test, screen_holds(test->arena, screen, S("running")), "the list shows it running");
-    test_check(test, screen_holds(test->arena, screen, S(LOG_LINE)), "the log pane shows its output");
+    press(&shown, "s");
+    test_check(test, shows(&shown, "Starting"), "the status bar says what is running");
+    test_check(test, shows_soon(&shown, "Started"), "s starts it");
+    test_check(test, shows_soon(&shown, "running"), "the list shows it running");
+    test_check(test, shows_soon(&shown, LOG_LINE), "the log follows what it writes");
 
-    type_text(tui, S("x"));
-    tui_draw(tui, screen);
-    test_check(test, screen_holds(test->arena, screen, S("Stop ")), "x asks before stopping");
-    type_text(tui, S("n"));
+    press(&shown, "x");
+    test_check(test, shows(&shown, "? [y/N]") && shows(&shown, "Stop "), "x asks before stopping");
+    press(&shown, "\r");
     Unit kept = service_find(test, &service);
-    test_check(test, is_running(&kept, 0), "n leaves it running");
-    type_text(tui, S("x"));
-    type_text(tui, S("y"));
+    test_check(test, !shows(&shown, "? [y/N]") && is_running(&kept, 0), "enter answers no and leaves it running");
+    press(&shown, "xy");
+    test_check(test, shows_soon(&shown, "Stopped"), "y stops it");
     Unit stopped = wait_for(test, &service, is_not_running, 0);
-    test_check(test, is_not_running(&stopped, 0), "y stops it");
+    test_check(test, is_not_running(&stopped, 0), "and it is not running");
 
-    type_text(tui, S("?"));
-    tui_draw(tui, screen);
-    test_check(test, screen_holds(test->arena, screen, S("any key closes")), "? opens the help");
-    type_text(tui, S("?"));
+    press(&shown, "dy");
+    test_check(test, shows_soon(&shown, "Disabled"), "d, then y, disables it");
+    Unit disabled = service_find(test, &service);
+    test_check(test, !disabled.enabled, "and it is not enabled");
+    press(&shown, "e");
+    test_check(test, shows_soon(&shown, "Enabled"), "e enables it");
+    Unit enabled = wait_for(test, &service, is_running, 0);
+    test_check(test, enabled.enabled && is_running(&enabled, 0), "and starts it");
 
-    StringList page_command = { 0 };
-    tui_handle(tui, (Event){ .key = KEY_CHAR, .codepoint = 'l' }, &page_command);
-    test_check(test, page_command.count > 0, "l asks for a pager on the log");
-    test_check(test, !tui_handle(tui, (Event){ .key = KEY_CHAR, .codepoint = 'q' }, &page_command), "q quits");
+    test_check(test, shows_soon(&shown, str_cstr(test->arena, str_format(test->arena, "┤ %s ├", name))),
+               "its details are back");
+    press(&shown, "c");
+    test_check(test, shown.view->page.count > 0, "c asks for a pager on the definition");
 
-    screen_destroy(screen);
-    tui_destroy(tui);
+    press(&shown, "/zzzz");
+    test_check(test, shows(&shown, "Esc clears the filter."), "a filter without matches says so");
+    press(&shown, "\x1b");
+    test_check(test, !shows(&shown, "Esc clears the filter.") && in_pane(&shown, PANE_SERVICES),
+               "escape clears the filter");
+    close_view(&shown);
     remove_service(test, &service);
 }
 
+// A view of made-up services, which its jobs never replace.
+static Shown show_fixture(Arena *arena, ColorDepth depth)
+{
+    Shown shown = show_view(arena, (Manager){ .kind = MANAGER_LAUNCHD }, depth);
+    View *view = shown.view;
+    Job services = { .kind = JOB_KINDS, .finished = view->finished };
+    Job *job;
+    void *item;
+    Error started = job_start(&services, &job, nullptr);
+    assert(started == ERR_OK);
+    queue_pop_timeout(view->finished, WAIT_MS, &item);
+    static const struct {
+        const char *name;
+        UnitState state;
+        int pid;
+        bool enabled;
+    } UNITS[] = {
+        { "no.ærlig.blåbær", STATE_RUNNING, 4711, true },
+        { "no.ærlig.failed", STATE_FAILED, 0, true },
+        { "no.ærlig.not-loaded-and-with-a-name-that-is-far-too-long-to-show", STATE_NOT_LOADED, 0, false },
+        { "no.ærlig.\x1b[31mstopped", STATE_STOPPED, 0, false },
+    };
+    for (size_t i = 0; i < countof(UNITS); i++) {
+        unit_push(job->arena, &job->units, (Unit){ .name = S(UNITS[i].name), .state = UNITS[i].state,
+                                                   .pid = UNITS[i].pid, .enabled = UNITS[i].enabled });
+    }
+    show_services(view, job);
+
+    Job details = { .kind = JOB_KINDS, .finished = view->finished, .unit = job->units.items[0] };
+    started = job_start(&details, &job, nullptr);
+    assert(started == ERR_OK);
+    queue_pop_timeout(view->finished, WAIT_MS, &item);
+    field_push(job->arena, &job->fields, S("path"), S("/Library/LaunchAgents/no.ærlig.blåbær.plist"));
+    field_push(job->arena, &job->fields, S("last exit code"), S("0"));
+    StringBuilder log = str_builder_create(job->arena, 4096);
+    for (int i = 1; i <= 40; i++) {
+        str_builder_append_format(&log, "line %d\n", i);
+    }
+    job->log = str_builder_finish(&log);
+    show_details(view, job);
+    view->details_wanted = false;
+    draw(&shown, 80, 24);
+    return shown;
+}
+
+static const char PICTURE_80X24[] =
+    "┏┫ launchd user services ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫ 1/4 ┣━┓\n"
+    "┃> ● no.ærlig.blåbær                                        running       4711 ┃\n"
+    "┃  ● no.ærlig.failed                                        failed             ┃\n"
+    "┃  ○ no.ærlig.not-loaded-and-with-a-name-that-is-far-too-l… not-loaded         ┃\n"
+    "┃  ○ no.ærlig. [31mstopped                                  stopped            ┃\n"
+    "┃                                                                              ┃\n"
+    "┃                                                                              ┃\n"
+    "┃                                                                              ┃\n"
+    "┃                                                                              ┃\n"
+    "┃                                                                              ┃\n"
+    "┃                                                                              ┃\n"
+    "┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\n"
+    "┌┤ no.ærlig.blåbær ├───────────┤ 1/2 ├─┐┌┤ Log ├─────────────────────┤ 40/40 ├─┐\n"
+    "│> path            /Library/LaunchAgen…││ line 32                              │\n"
+    "│  last exit code  0                   ││ line 33                              │\n"
+    "│                                      ││ line 34                              │\n"
+    "│                                      ││ line 35                              │\n"
+    "│                                      ││ line 36                              │\n"
+    "│                                      ││ line 37                              │\n"
+    "│                                      ││ line 38                              │\n"
+    "│                                      ││ line 39                              ┃\n"
+    "│                                      ││ line 40                              ┃\n"
+    "└──────────────────────────────────────┘└──────────────────────────────────────┘\n"
+    " s start  x stop  r restart  e enable  d disable  ? help  / filter  q quit\n";
+
+static const char PICTURE_60X15[] =
+    "┏┫ launchd user services ┣━━━━━━━━━━━━━━━━━━━━━━━━━┫ 1/4 ┣━┓\n"
+    "┃> ● no.ærlig.blåbær                    running       4711 ┃\n"
+    "┃  ● no.ærlig.failed                    failed             ┃\n"
+    "┃  ○ no.ærlig.not-loaded-and-with-a-na… not-loaded         ┃\n"
+    "┃  ○ no.ærlig. [31mstopped              stopped            ┃\n"
+    "┃                                                          ┃\n"
+    "┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\n"
+    "┌┤ no.ærlig.blåb… ├──┤ 1/2 ├─┐┌┤ Log ├───────────┤ 40/40 ├─┐\n"
+    "│> path         /Library/Lau…││ line 36                    │\n"
+    "│  last exit …  0            ││ line 37                    │\n"
+    "│                            ││ line 38                    │\n"
+    "│                            ││ line 39                    │\n"
+    "│                            ││ line 40                    ┃\n"
+    "└────────────────────────────┘└────────────────────────────┘\n"
+    " s start  x stop  r restart  e enable  d disable  ? help\n";
+
+static void test_tui_layout(Test *test)
+{
+    Shown shown = show_fixture(test->arena, COLOR_DEPTH_NONE);
+    test_check_str(test, picture(&shown), S(PICTURE_80X24), "the view at 80×24");
+    draw(&shown, 60, 15);
+    test_check_str(test, picture(&shown), S(PICTURE_60X15), "the view at its smallest size");
+    press(&shown, "?");
+    test_check(test, shows(&shown, "Filter by name; Esc clears it") && shows(&shown, "Quit; Ctrl-C first cancels"),
+               "the whole help fits at the smallest size");
+    press(&shown, "q");
+    test_check(test, !shows(&shown, "Filter by name") && shown.view->ending == END_NONE, "q only closes the help");
+    draw(&shown, 59, 15);
+    test_check(test, shows(&shown, "Terminal too small: need 60×15, have 59×15"), "a smaller terminal says so");
+    draw(&shown, 60, 15);
+    test_check_str(test, picture(&shown), S(PICTURE_60X15), "the view comes back when there is room");
+    close_view(&shown);
+}
+
+static void test_tui_keys(Test *test)
+{
+    Shown shown = show_fixture(test->arena, COLOR_DEPTH_16);
+    View *view = shown.view;
+    press(&shown, "\t");
+    test_check(test, in_pane(&shown, PANE_DETAILS), "tab moves to the details");
+    press(&shown, "\t");
+    test_check(test, in_pane(&shown, PANE_LOG) && shows(&shown, "line 40"), "and to the log, which follows its end");
+    press(&shown, "g");
+    test_check(test, shows(&shown, "line 1\n") || shows(&shown, "line 1 "), "g goes to the oldest line");
+    press(&shown, "G/LINE 2\r");
+    test_check(test, shows(&shown, "line 29"), "a search finds the newest match before the end");
+    press(&shown, "n");
+    test_check(test, view->position.held && view->position.anchor == logbuf_first(view->log) + 27,
+               "n goes to the next older match");
+    press(&shown, "\x1b\x1b");
+    test_check(test, in_pane(&shown, PANE_SERVICES), "escape clears the search, then goes back to the services");
+
+    press(&shown, "/BLÅ");
+    test_check(test, view->row_count == 1, "the filter ignores case, also of å");
+    press(&shown, "\x17");
+    test_check(test, view->row_count == 4, "ctrl-w deletes the word");
+    press(&shown, "\x1b");
+    press(&shown, "j");
+    test_check(test, tui_list_selected(view->panes[PANE_SERVICES]) == 1, "j moves down");
+    press(&shown, "d");
+    test_check(test, shows(&shown, "Disable no.ærlig.failed? [y/N]"), "d asks first, naming the service");
+    press(&shown, "n\x03");
+    test_check(test, view->ending == END_INTERRUPTED, "ctrl-c quits when nothing runs");
+    view->ending = END_NONE;
+    press(&shown, "q");
+    test_check(test, view->ending == END_QUIT, "q quits");
+    close_view(&shown);
+}
+
+static void test_log_tail(Test *test)
+{
+    StringBuilder log = str_builder_create(test->arena, 400000);
+    for (int i = 1; i <= 20000; i++) {
+        str_builder_append_format(&log, "line %d\n", i);
+    }
+    String path = S("out/test-tail.log");
+    String tail;
+    Err err = { 0 };
+    test_check(test, file_write_all(path, str_builder_finish(&log), 0644, &err) == ERR_OK, "write a long log");
+    test_check(test, read_last_lines(test->arena, path, 3, &tail, &err) == ERR_OK, "read its end");
+    test_check_str(test, tail, S("line 19998\nline 19999\nline 20000"), "the last lines");
+    test_check(test, read_last_lines(test->arena, path, 15000, &tail, &err) == ERR_OK &&
+                         str_starts_with(tail, S("line 5001\n")),
+               "more lines than one window holds");
+    test_check(test, read_last_lines(test->arena, path, 30000, &tail, &err) == ERR_OK &&
+                         str_starts_with(tail, S("line 1\n")),
+               "more lines than the log has");
+    test_check(test, read_last_lines(test->arena, S("out"), 3, &tail, &err) != ERR_OK, "a directory is no log");
+    Error removed = file_remove(path, nullptr);
+    unused(removed);
+}
+
 static const TestCase SERVICE_TESTS[] = {
+    { "log tail", test_log_tail },
     { "service lifecycle", test_lifecycle },
     { "terminal UI", test_tui },
+    { "terminal UI layout", test_tui_layout },
+    { "terminal UI keys", test_tui_keys },
     { nullptr, nullptr },
 };

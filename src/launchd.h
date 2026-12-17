@@ -22,4 +22,5 @@ UnitState launchd_state(int pid, int last_exit);
 [[nodiscard]] Error launchd_act(Arena *scratch, const Manager *manager, const Unit *unit, Action action, Err *err);
 // launchd_log_paths is where the job writes stdout and stderr, without duplicates.
 StringList launchd_log_paths(Arena *arena, const FieldList *fields);
-[[nodiscard]] Error launchd_definition(Arena *arena, const Unit *unit, String *text, Err *err);
+[[nodiscard]] Error launchd_definition(Arena *arena, const Manager *manager, const Unit *unit, String *text,
+                                       Err *err);

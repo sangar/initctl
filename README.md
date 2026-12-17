@@ -17,7 +17,21 @@ ictl cat NAME                # unit file or property list
 
 `--system` works on system services instead of the user's: launchd's `system` domain instead of `gui/<uid>`, systemd's system manager instead of `--user`. Changing them needs `sudo`.
 
-In the terminal UI: `j`/`k` or the arrows move, `g`/`G` jump to the first and last, `/` filters, `tab` switches between user and system services, `s` starts, `x` stops, `r` restarts, `e` enables, `d` disables, `l` opens the log in a pager, `c` the definition, `?` lists every key, `q` quits. Stop, restart and disable ask first. The list refreshes every two seconds.
+The terminal UI opens when both input and output are a terminal; otherwise `ictl` prints the list. It shows the services, the selected one's details and its log, in the terminal's own colours, and refreshes every two seconds. It needs 60×15.
+
+| Key | Action |
+|---|---|
+| `↑` `↓`, `j` `k` | move, or scroll the log |
+| `g` `G`, `PgUp` `PgDn`, `ctrl-u` `ctrl-d` | first and last, a page, half a page |
+| `tab` `shift-tab` | next, previous pane |
+| `/` | filter the services, or search the log; `n` `N` go to the next older and newer match |
+| `s` `e` | start, enable |
+| `x` `r` `d` | stop, restart, disable, after asking; Enter answers no |
+| `l` `c` | open the log, the definition in a pager |
+| `u` | switch between user and system services |
+| `esc` | clear the search, or go back to the services |
+| `?` | every key for the pane |
+| `q`, `ctrl-c` | quit; `ctrl-c` first cancels a running action |
 
 ### What the actions do
 
@@ -59,7 +73,9 @@ clang -std=c23 build.c -o nob   # once
 | `./nob install` / `uninstall` | `$PREFIX/bin/ictl`, `PREFIX` defaulting to `~/.local`, `DESTDIR` honoured |
 | `./nob clean` | removes `out/` |
 
-The first build fetches [libmc](https://github.com/sangar/libmc), pinned by content hash in `deps.lock`, and needs the network.
+Each step prints to stderr as it ends, and its full output goes to `out/logs/`. `--verbose` prints every command as it runs, and `--no-color` or `NO_COLOR` turns colour off. Exit codes: 0 success, 1 a failed step, 2 a usage error, 130 after Ctrl-C.
+
+The first build fetches [libtui](https://github.com/sangar/libtui), pinned by content hash in `deps.lock`, and the [libmc](https://github.com/sangar/libmc) that libtui pins, and needs the network.
 
 The tests install a real user service, `dev.ictl.test` on launchd or `ictl-test.service` on systemd, drive it through every action and remove it. launchd keeps an `enabled` override for `dev.ictl.test` afterwards, which nothing can remove. To run them on Linux from a Mac, copy the tree into a VM with a systemd user session, such as an OrbStack Ubuntu machine, and run `./nob test` there.
 

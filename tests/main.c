@@ -2,6 +2,7 @@
 #include <stdio.h>
 
 #include "../src/cli.c"
+#include "../src/job.c"
 #include "../src/launchd.c"
 #include "../src/manager.c"
 #include "../src/systemd.c"
@@ -53,6 +54,10 @@ int main(void)
             arena_destroy(test.arena);
             checks += test.checks;
             failed += test.failures > 0;
+            if (test.failures == 0) {
+                printf("ok - %s\n", c->name);
+                fflush(stdout); // ./nob counts these as they come.
+            }
             cases++;
         }
     }

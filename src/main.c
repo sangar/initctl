@@ -1,5 +1,6 @@
 // ictl is one translation unit: this file includes every other.
 #include "cli.c"
+#include "job.c"
 #include "launchd.c"
 #include "manager.c"
 #include "systemd.c"

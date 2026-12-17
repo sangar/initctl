@@ -5,7 +5,8 @@ Linux (systemd) and macOS (launchd). It shows what runs, its state and logs,
 and starts, stops, enables and disables services the same way on both.
 
 Written in C23 under the modern-c profile, Level 2, on
-[libmc](https://github.com/sangar/libmc).
+[libmc](https://github.com/sangar/libmc) and
+[libtui](https://github.com/sangar/libtui).
 
 ## Shared model
 
@@ -40,7 +41,7 @@ Operations: `list`, `show`, `start`, `stop`, `restart`, `enable`, `disable`,
 | enable / disable | `enable --now` / `disable --now` | `enable` + `bootstrap` + `kickstart` / `disable` + stop |
 | logs | `journalctl -u NAME [-f]` | tail `StandardOutPath` / `StandardErrorPath` |
 
-The tools run as subprocesses through libmc's `process_run`: no D-Bus, no
+The tools run as subprocesses through libmc's `process_run_stream`: no D-Bus, no
 libsystemd. The user domain is the default; `--system` switches. Actions that
 need root fail with a hint to rerun under `sudo`.
 
@@ -57,13 +58,15 @@ ictl cat NAME                # print the definition
 
 ## TUI
 
-- Filterable list (name, state, enabled, pid) on the left, details on the
-  right, log tail at the bottom; the details hide below 90 columns.
-- Keys: `/` filter, `tab` user/system, `s` start, `x` stop, `r` restart,
-  `e` enable, `d` disable, `l` logs, `c` definition, `q` quit.
-- Refreshes every 2 s. Actions run on the UI thread: launchctl and systemctl
-  answer in milliseconds, and each command times out after 30 s.
-- libmc `terminal.h` raw mode and `term/screen.h`. No ncurses.
+- Three panes: services (name, state, enabled, pid), details, log tail. From
+  120 columns the list is on the left; below that it is on top. Smallest size
+  60×15.
+- Keys are listed in the [README](README.md#usage).
+- Refreshes every 2 s. Listing, details and actions run in background jobs
+  (`src/job.c`) that hand their result back through a queue, so keys always
+  work. Each command can be cancelled and times out after 30 s.
+- libtui's element tree and session, in the terminal's own 16 colours. No
+  ncurses.
 
 ## Layout
 
@@ -73,19 +76,20 @@ src/unit.c            Unit, filter, sort
 src/manager.c         picks the backend, runs commands
 src/launchd.c, src/systemd.c   backends
 src/cli.c             commands, text and JSON output
+src/job.c             list, details and actions on a thread, for the TUI
 src/tui.c             TUI
 tests/fixtures/       captured launchctl and systemctl output
 build.c               build, test, check, cross, ci, install, uninstall
-deps.lock             libmc pinned by commit
+deps.lock             libtui pinned by commit; it pins libmc
 ```
 
 The backend is picked at run time, launchd when `launchctl` is on PATH, so
 both compile everywhere and nothing needs `#ifdef`.
 
-## libmc
+## libmc and libtui
 
-None needed. libmc already has the screen buffer, input decoding and
-panels in `term/`, `plutil -convert json` turns a property list into JSON for
+No changes needed. libtui has the lists, log view, text editing and terminal
+session, `plutil -convert json` turns a property list into JSON for
 `json.h`, and reading launchctl and systemctl output is ictl's own domain.
 
 ## Testing

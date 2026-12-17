@@ -257,7 +257,8 @@ static int run(Arena *arena, const Manager *manager, const Options *options)
 {
     String command = options->command;
     if (command.len == 0) {
-        return terminal_is_terminal(1) ? tui_main(*manager) : list(arena, manager, options);
+        bool interactive = terminal_is_terminal(0) && terminal_is_terminal(1);
+        return interactive ? tui_main(*manager) : list(arena, manager, options);
     }
     if (str_equal(command, S("list"))) {
         return options->name.len > 0 ? usage_error("list takes no name") : list(arena, manager, options);

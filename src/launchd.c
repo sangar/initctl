@@ -24,8 +24,8 @@ static const PlistDirectory system_directories[] = {
 
 // launchd stops jobs with SIGTERM and reclaims idle ones with SIGKILL, so
 // those endings are not failures.
-static const int SIGNAL_KILL = 9;
-static const int SIGNAL_TERM = 15;
+static const int EXIT_BY_SIGKILL = -9;
+static const int EXIT_BY_SIGTERM = -15;
 
 static String launchd_domain(Arena *arena, const Manager *manager)
 {
@@ -61,7 +61,7 @@ UnitState launchd_state(int pid, int last_exit)
     if (pid > 0) {
         return STATE_RUNNING;
     }
-    if (last_exit == 0 || last_exit == -SIGNAL_KILL || last_exit == -SIGNAL_TERM) {
+    if (last_exit == 0 || last_exit == EXIT_BY_SIGKILL || last_exit == EXIT_BY_SIGTERM) {
         return STATE_STOPPED;
     }
     return STATE_FAILED;
@@ -181,14 +181,15 @@ Error launchd_parse_plist(Arena *arena, String json, FieldList *fields, Err *err
     return ERR_OK;
 }
 
-[[nodiscard]] static Error launchctl(Arena *arena, String *output, Err *err, size_t count, const char *const *args)
+[[nodiscard]] static Error launchctl(Arena *arena, const Manager *manager, String *output, Err *err, size_t count,
+                                     const char *const *args)
 {
     StringList argv = { 0 };
     strlist_push(arena, &argv, S("launchctl"));
     for (size_t i = 0; i < count; i++) {
         strlist_push(arena, &argv, S(args[i]));
     }
-    return run_command(arena, argv, output, err);
+    return run_command(arena, manager, argv, output, err);
 }
 
 static void add_plist_directory(Arena *arena, UnitList *units, String directory, bool adds_unloaded)
@@ -220,8 +221,8 @@ Error launchd_list(Arena *arena, const Manager *manager, UnitList *units, Err *e
 {
     const char *domain = str_cstr(arena, launchd_domain(arena, manager));
     String services, disabled_text;
-    if (launchctl(arena, &services, err, 2, (const char *const[]){ "print", domain }) != ERR_OK ||
-        launchctl(arena, &disabled_text, err, 2, (const char *const[]){ "print-disabled", domain }) != ERR_OK) {
+    if (launchctl(arena, manager, &services, err, 2, (const char *const[]){ "print", domain }) != ERR_OK ||
+        launchctl(arena, manager, &disabled_text, err, 2, (const char *const[]){ "print-disabled", domain }) != ERR_OK) {
         return ERR_PLATFORM;
     }
     launchd_parse_services(arena, services, units);
@@ -251,7 +252,7 @@ Error launchd_show(Arena *arena, const Manager *manager, const Unit *unit, Field
     if (unit->state != STATE_NOT_LOADED) {
         const char *target = str_cstr(arena, launchd_target(arena, manager, unit->name));
         String text;
-        if (launchctl(arena, &text, err, 2, (const char *const[]){ "print", target }) != ERR_OK) {
+        if (launchctl(arena, manager, &text, err, 2, (const char *const[]){ "print", target }) != ERR_OK) {
             return ERR_PLATFORM;
         }
         launchd_parse_print(arena, text, fields);
@@ -260,7 +261,7 @@ Error launchd_show(Arena *arena, const Manager *manager, const Unit *unit, Field
     StringList argv = strlist_of(arena, 5, (const char *const[]){ "plutil", "-convert", "json", "-o", "-" });
     strlist_push(arena, &argv, unit->path);
     String json;
-    if (run_command(arena, argv, &json, err) != ERR_OK) {
+    if (run_command(arena, manager, argv, &json, err) != ERR_OK) {
         return ERR_PLATFORM;
     }
     return launchd_parse_plist(arena, json, fields, err);
@@ -279,7 +280,7 @@ StringList launchd_log_paths(Arena *arena, const FieldList *fields)
     return paths;
 }
 
-Error launchd_definition(Arena *arena, const Unit *unit, String *text, Err *err)
+Error launchd_definition(Arena *arena, const Manager *manager, const Unit *unit, String *text, Err *err)
 {
     if (unit->path.len == 0) {
         return err_set(err, ERR_NOT_FOUND, "%.*s has no property list in a LaunchAgents or LaunchDaemons directory",
@@ -287,7 +288,7 @@ Error launchd_definition(Arena *arena, const Unit *unit, String *text, Err *err)
     }
     StringList argv = strlist_of(arena, 5, (const char *const[]){ "plutil", "-convert", "xml1", "-o", "-" });
     strlist_push(arena, &argv, unit->path);
-    return run_command(arena, argv, text, err);
+    return run_command(arena, manager, argv, text, err);
 }
 
 [[nodiscard]] static Error launchd_load(Arena *scratch, const Manager *manager, const Unit *unit, Err *err)
@@ -298,7 +299,8 @@ Error launchd_definition(Arena *arena, const Unit *unit, String *text, Err *err)
     }
     String output;
     const char *domain = str_cstr(scratch, launchd_domain(scratch, manager));
-    return launchctl(scratch, &output, err, 3, (const char *const[]){ "bootstrap", domain, str_cstr(scratch, unit->path) });
+    return launchctl(scratch, manager, &output, err, 3,
+                     (const char *const[]){ "bootstrap", domain, str_cstr(scratch, unit->path) });
 }
 
 // launchd_unload stops the job until it is loaded again. A job without a
@@ -309,9 +311,9 @@ Error launchd_definition(Arena *arena, const Unit *unit, String *text, Err *err)
     const char *target = str_cstr(scratch, launchd_target(scratch, manager, unit->name));
     String output;
     if (unit->path.len == 0) {
-        return launchctl(scratch, &output, err, 3, (const char *const[]){ "kill", "SIGTERM", target });
+        return launchctl(scratch, manager, &output, err, 3, (const char *const[]){ "kill", "SIGTERM", target });
     }
-    return launchctl(scratch, &output, err, 2, (const char *const[]){ "bootout", target });
+    return launchctl(scratch, manager, &output, err, 2, (const char *const[]){ "bootout", target });
 }
 
 Error launchd_act(Arena *scratch, const Manager *manager, const Unit *unit, Action action, Err *err)
@@ -324,22 +326,22 @@ Error launchd_act(Arena *scratch, const Manager *manager, const Unit *unit, Acti
         if (!loaded && launchd_load(scratch, manager, unit, err) != ERR_OK) {
             return ERR_PLATFORM;
         }
-        return launchctl(scratch, &output, err, 2, (const char *const[]){ "kickstart", target });
+        return launchctl(scratch, manager, &output, err, 2, (const char *const[]){ "kickstart", target });
     case ACTION_STOP:
         return loaded ? launchd_unload(scratch, manager, unit, err) : ERR_OK;
     case ACTION_RESTART:
         if (!loaded) {
             return launchd_act(scratch, manager, unit, ACTION_START, err);
         }
-        return launchctl(scratch, &output, err, 3, (const char *const[]){ "kickstart", "-k", target });
+        return launchctl(scratch, manager, &output, err, 3, (const char *const[]){ "kickstart", "-k", target });
     case ACTION_ENABLE:
-        if (launchctl(scratch, &output, err, 2, (const char *const[]){ "enable", target }) != ERR_OK ||
+        if (launchctl(scratch, manager, &output, err, 2, (const char *const[]){ "enable", target }) != ERR_OK ||
             (!loaded && launchd_load(scratch, manager, unit, err) != ERR_OK)) {
             return ERR_PLATFORM;
         }
-        return launchctl(scratch, &output, err, 2, (const char *const[]){ "kickstart", target });
+        return launchctl(scratch, manager, &output, err, 2, (const char *const[]){ "kickstart", target });
     case ACTION_DISABLE:
-        if (launchctl(scratch, &output, err, 2, (const char *const[]){ "disable", target }) != ERR_OK) {
+        if (launchctl(scratch, manager, &output, err, 2, (const char *const[]){ "disable", target }) != ERR_OK) {
             return ERR_PLATFORM;
         }
         return loaded ? launchd_unload(scratch, manager, unit, err) : ERR_OK;

@@ -106,11 +106,11 @@ static void hash_end(BuildHash *hash, char hex[HASH_HEX + 1])
     }
 }
 
-static void hash_file(const char *path, char hex[HASH_HEX + 1])
+static void hash_file(Build *build, const char *path, char hex[HASH_HEX + 1])
 {
     FILE *file = fopen(path, "rb");
     if (!file) {
-        build_fail("cannot read %s", path);
+        build_fail(build, "cannot read %s", path);
     }
     BuildHash hash = hash_begin();
     unsigned char chunk[16384];
@@ -122,7 +122,7 @@ static void hash_file(const char *path, char hex[HASH_HEX + 1])
         }
     }
     if (ferror(file) || fclose(file) != 0) {
-        build_fail("cannot read %s", path);
+        build_fail(build, "cannot read %s", path);
     }
     hash_end(&hash, hex);
 }
@@ -133,16 +133,16 @@ typedef struct {
     size_t cap;
 } BuildPaths;
 
-static bool hash_list(BuildPaths *paths, const char *root, const char *relative, unsigned depth, bool cached)
+static bool hash_list(Build *build, BuildPaths *paths, const char *root, const char *relative, unsigned depth, bool cached)
 {
     if (depth > 64) {
         return false;
     }
     char directory[PATH_LEN];
-    path_format(directory, "%s%s%s", root, *relative ? "/" : "", relative);
+    path_format(build, directory, "%s%s%s", root, *relative ? "/" : "", relative);
     DIR *dir = opendir(directory);
     if (!dir) {
-        build_fail("cannot list %s", directory);
+        build_fail(build, "cannot list %s", directory);
     }
     bool valid = true;
     errno = 0;
@@ -161,26 +161,26 @@ static bool hash_list(BuildPaths *paths, const char *root, const char *relative,
         }
         char child[PATH_LEN];
         char path[PATH_LEN];
-        path_format(child, "%s%s%s", relative, *relative ? "/" : "", name);
-        path_format(path, "%s/%s", root, child);
+        path_format(build, child, "%s%s%s", relative, *relative ? "/" : "", name);
+        path_format(build, path, "%s/%s", root, child);
         struct stat info;
         if (lstat(path, &info) != 0) {
-            build_fail("cannot stat %s", path);
+            build_fail(build, "cannot stat %s", path);
         }
         if (S_ISDIR(info.st_mode)) {
-            valid = hash_list(paths, root, child, depth + 1, cached);
+            valid = hash_list(build, paths, root, child, depth + 1, cached);
         } else if (S_ISREG(info.st_mode)) {
             if (paths->len == paths->cap) {
                 paths->cap = paths->cap ? paths->cap * 2 : 128;
                 char **items = realloc(paths->items, paths->cap * sizeof *items); // modern-c: allow malloc
                 if (!items) {
-                    build_fail("out of memory");
+                    build_fail(build, "out of memory");
                 }
                 paths->items = items;
             }
             paths->items[paths->len] = strdup(child); // modern-c: allow malloc
             if (!paths->items[paths->len++]) {
-                build_fail("out of memory");
+                build_fail(build, "out of memory");
             }
         } else {
             valid = false;
@@ -190,7 +190,7 @@ static bool hash_list(BuildPaths *paths, const char *root, const char *relative,
         }
     }
     if ((valid && errno != 0) || closedir(dir) != 0) {
-        build_fail("cannot list %s", directory);
+        build_fail(build, "cannot list %s", directory);
     }
     return valid;
 }
@@ -202,14 +202,14 @@ static int hash_compare_paths(const void *a, const void *b)
 
 // Same representation as `modern-c hash`: sorted path + NUL + file hex + LF.
 // The bootstrap accepts only regular files and directories in the source tree.
-static bool hash_tree(const char *root, bool cached, char out[LOCK_HASH_SIZE])
+static bool hash_tree(Build *build, const char *root, bool cached, char out[LOCK_HASH_SIZE])
 {
     struct stat info;
     if (lstat(root, &info) != 0 || !S_ISDIR(info.st_mode)) {
         return false;
     }
     BuildPaths paths = {0};
-    bool valid = hash_list(&paths, root, "", 0, cached);
+    bool valid = hash_list(build, &paths, root, "", 0, cached);
     if (paths.len > 1) {
         qsort(paths.items, paths.len, sizeof *paths.items, hash_compare_paths);
     }
@@ -218,8 +218,8 @@ static bool hash_tree(const char *root, bool cached, char out[LOCK_HASH_SIZE])
         if (valid) {
             char path[PATH_LEN];
             char hex[HASH_HEX + 1];
-            path_format(path, "%s/%s", root, paths.items[i]);
-            hash_file(path, hex);
+            path_format(build, path, "%s/%s", root, paths.items[i]);
+            hash_file(build, path, hex);
             hash_update(&hash, paths.items[i], strlen(paths.items[i]) + 1);
             hash_update(&hash, hex, HASH_HEX);
             hash_update(&hash, "\n", 1);
