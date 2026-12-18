@@ -197,6 +197,40 @@ static void test_lifecycle(Test *test)
     remove_service(test, &service);
 }
 
+// A job an app registered itself has no property list in a LaunchAgents
+// directory. Stopping or disabling it must work when it is idle as well.
+static void test_launchd_registered_job(Test *test)
+{
+    TestService service = { .name = S("dev.ictl.test"), .definition_path = path_absolute(test->arena, S("out/job.plist")),
+                            .log_path = path_absolute(test->arena, S("out/test-service.log")) };
+    if (manager_detect(DOMAIN_USER, &service.manager, nullptr) != ERR_OK || service.manager.kind != MANAGER_LAUNCHD) {
+        printf("  skip %s: no launchd\n", test->name);
+        return;
+    }
+    const char *domain = str_cstr(test->arena, launchd_domain(test->arena, &service.manager));
+    const char *target = str_cstr(test->arena, launchd_target(test->arena, &service.manager, service.name));
+    const char *path = str_cstr(test->arena, service.definition_path);
+    String output;
+    Err err = { 0 };
+    test_check(test, file_write_all(service.definition_path, launchd_definition_text(test->arena, service.log_path), 0644,
+                                    &err) == ERR_OK, "write the definition");
+    test_check(test, launchctl(test->arena, &service.manager, &output, &err, 3,
+                               (const char *const[]){ "bootstrap", domain, path }) == ERR_OK, "register the job");
+    Unit running = wait_for(test, &service, is_running, 0);
+    test_check(test, is_running(&running, 0) && running.path.len == 0, "it runs without a known property list");
+    service_act(test, &service, ACTION_STOP);
+    Unit idle = wait_for(test, &service, is_not_running, 0);
+    test_check(test, is_not_running(&idle, 0) && idle.state != STATE_NOT_LOADED, "stop leaves it registered and idle");
+    service_act(test, &service, ACTION_STOP);
+    service_act(test, &service, ACTION_DISABLE);
+
+    Error enabled = launchctl(test->arena, &service.manager, &output, nullptr, 2, (const char *const[]){ "enable", target });
+    unused(enabled);
+    test_check(test, launchctl(test->arena, &service.manager, &output, &err, 2,
+                               (const char *const[]){ "bootout", target }) == ERR_OK, "unregister the job");
+    remove_service(test, &service);
+}
+
 // Shown is the terminal UI drawn on a screen instead of a terminal.
 typedef struct Shown {
     Arena *arena;
@@ -510,6 +544,7 @@ static void test_log_tail(Test *test)
 static const TestCase SERVICE_TESTS[] = {
     { "log tail", test_log_tail },
     { "service lifecycle", test_lifecycle },
+    { "launchd registered job", test_launchd_registered_job },
     { "terminal UI", test_tui },
     { "terminal UI layout", test_tui_layout },
     { "terminal UI keys", test_tui_keys },

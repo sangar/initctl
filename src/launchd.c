@@ -305,11 +305,14 @@ Error launchd_definition(Arena *arena, const Manager *manager, const Unit *unit,
 
 // launchd_unload stops the job until it is loaded again. A job without a
 // property list, such as one an app registered, cannot be loaded again by
-// path, so it is only sent SIGTERM.
+// path, so it is only sent SIGTERM, when it runs.
 [[nodiscard]] static Error launchd_unload(Arena *scratch, const Manager *manager, const Unit *unit, Err *err)
 {
     const char *target = str_cstr(scratch, launchd_target(scratch, manager, unit->name));
     String output;
+    if (unit->path.len == 0 && unit->pid == 0) {
+        return ERR_OK;
+    }
     if (unit->path.len == 0) {
         return launchctl(scratch, manager, &output, err, 3, (const char *const[]){ "kill", "SIGTERM", target });
     }
